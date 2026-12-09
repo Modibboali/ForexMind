@@ -69,8 +69,14 @@ environment:
     USDCHF: 0.0002
     AUDUSD: 0.0002
     USDCAD: 0.0002
-    NZDUSD: 0.0002
-  instruments: []
+  instruments: [    
+    EURUSD,
+    GBPUSD,
+    USDJPY,
+    USDCHF,
+    AUDUSD,
+    USDCAD,
+    ]
   min_reward: -50.0
   max_reward: null
 
