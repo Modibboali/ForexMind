@@ -77,9 +77,16 @@ class PPOTrainer(BaseTrainer):
     def _consume_transitions(self, transitions: list[Transition]) -> None:
         for t in transitions:
             if t.trading_info is not None:
+                # ``EnvWorker`` keeps action-level and episode-level metadata
+                # together.  ActionDiagnostics consumes only the action-level
+                # mapping; older transitions may contain that mapping
+                # directly, so retain compatibility with both shapes.
+                action_info = t.trading_info.get("action", t.trading_info)
+                if not isinstance(action_info, dict):
+                    continue
                 self.action_diagnostics.record(
                     int(t.action),
-                    t.trading_info,
+                    action_info,
                     worker=t.worker_id,
                     episode=t.trajectory_id,
                     step=t.trajectory_step,
