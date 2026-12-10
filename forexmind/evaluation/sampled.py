@@ -84,7 +84,12 @@ def episode_result(traj: Trajectory, periods_per_year: float) -> dict[str, Any]:
             "executions_le_decisions": diag["actual_executions"] <= traj.n_steps,
             "position_changes_match_raw_units": diag["position_changes"] == changes,
             "executions_match_position_changes": diag["actual_executions"] == changes,
-            "executions_match_trade_log": diag["actual_executions"] == len(traj.trade_log),
+            # The ledger includes forced timeout/liquidation closures, while
+            # ``actual_executions`` counts only policy-triggered executions.
+            "executions_match_trade_log": (
+                diag["actual_executions"] + diag["forced_executions"]
+                == len(traj.trade_log)
+            ),
             "sign_reversals_match_raw_units": diag["sign_reversals"] == reversals,
             "reversals_le_executions": reversals <= diag["actual_executions"],
         }

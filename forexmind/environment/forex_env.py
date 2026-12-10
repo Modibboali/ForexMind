@@ -266,6 +266,11 @@ class ForexEnvironment:
             if current_units == 0 and target_units != 0:
                 self._trade_opened = True
                 self._entry_execution = report
+        # Keep the policy-triggered execution separate from a possible
+        # margin/timeout close below.  ``report`` is intentionally replaced
+        # by the forced-close report when that happens, but action diagnostics
+        # must still attribute that execution to ``forced_executions`` only.
+        action_executed = report is not None
 
         # Mark to market at the next observation's close, then apply financing.
         next_idx = i + 1
@@ -364,7 +369,7 @@ class ForexEnvironment:
             "units_after_policy": float(target_units),
             "units_after_step": float(self._portfolio.position.units),
             "position_changes": int(delta != 0),
-            "actual_executions": int(report is not None),
+            "actual_executions": int(action_executed),
             "sign_reversals": int(current_units * target_units < 0),
             "turnover": float(abs(delta) * exec_mid * factor / decision_equity)
             if decision_equity > 0
