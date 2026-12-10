@@ -213,7 +213,9 @@ def main() -> None:
             write_json(out / "paired_comparisons.json", comparisons)
         print(
             f"{agent.name}: mean return={report['mean_episode_return']:.8f}, "
-            f"mean turnover={report['mean_turnover_per_episode']:.6f}",
+            f"mean turnover={report['mean_turnover_per_episode']:.6f}, "
+            f"trade win rate={report['win_rate']:.2%} "
+            f"({report['closed_trades']} closed)",
             flush=True,
         )
     write_csv(out / "episodes.csv", all_rows)
@@ -249,6 +251,7 @@ def main() -> None:
         "turnover",
         "total_turnover_all_episodes",
         "mean_turnover_per_episode",
+        "win_rate",
         "actual_executions",
     ):
         comparison_rows.append(
@@ -287,6 +290,7 @@ def main() -> None:
                         "mean_episode_return",
                         "median_episode_return",
                         "profitable_episode_fraction",
+                        "win_rate",
                         "mean_turnover_per_episode",
                         "mean_executions_per_episode",
                     )
@@ -311,7 +315,7 @@ def main() -> None:
             {
                 "before_after": comparison_rows,
                 "sharpe_inputs": {
-                    k: diagnostic[k]
+                    k: diagnostic.get(k)
                     for k in (
                         "return_observation_count",
                         "mean_return",
