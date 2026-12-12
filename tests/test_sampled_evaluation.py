@@ -98,6 +98,25 @@ def test_total_and_mean_turnover_and_raw_accounting() -> None:
     assert report["actions"]["censored_positions"] == 2
 
 
+def test_trade_win_rate_counts_closed_wins_and_losses_only() -> None:
+    def closed_trade(pnl: float, seed: int) -> Trajectory:
+        trade = episode([0.01, -0.01], seed=seed)
+        trade.position_units[-1] = 0.0
+        trade.trade_log = [{"units_delta": 1.0, "realized_pnl": pnl}]
+        return trade
+
+    report = sampled_report(
+        [closed_trade(2.0, 1), closed_trade(-1.0, 2), closed_trade(0.0, 3)],
+        75000,
+    )
+
+    assert report["closed_trades"] == 3
+    assert report["winning_trades"] == 1
+    assert report["losing_trades"] == 1
+    assert report["breakeven_trades"] == 1
+    assert report["win_rate"] == pytest.approx(0.5)
+
+
 def test_known_m5_annualization_uses_simple_returns_and_one_factor() -> None:
     returns = np.array([0.001, -0.002, 0.0005, -0.0001])
     t = episode(np.log1p(returns).tolist())

@@ -299,6 +299,14 @@ selection remain unchanged.
 python -m tools.audit_ppo_evaluation --checkpoint forexmind/best.pt --split validation --episodes 100 --seed 42
 ```
 
+The PPO progress bar and evaluation audit also report **trade win rate**. It is
+calculated as `winning trades / (winning trades + losing trades)` using net
+closed-trade PnL. Breakeven, no-trade, and still-open episodes are excluded
+from the denominator. Training reports the recent rate over the last 200
+completed trades; evaluation reports the rate over all evaluated closed trades
+and includes the closed-trade count. These diagnostics do not replace the
+validation checkpoint-selection metric, which remains mean episode log return.
+
 ### MuZero latent planning (Stages 4.1-4.2)
 
 `forexmind/muzero/` implements the MuZero neural architecture (representation

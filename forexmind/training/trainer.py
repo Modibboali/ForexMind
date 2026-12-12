@@ -148,6 +148,10 @@ class BaseTrainer(ABC):
         self._episode_steps_by_worker: dict[int, int] = {}
         self._episode_returns: list[float] = []
         self._episode_lengths: list[int] = []
+        # One net PnL value per completed trade episode.  Zero-PnL and
+        # no-trade episodes are retained for accounting but excluded from the
+        # win-rate denominator, matching evaluation semantics.
+        self._trade_pnls: list[float] = []
         self._recent_actions: list[float] = []
         self._recent_rewards: list[float] = []
         self._diag_history: list[dict[str, float]] = []
@@ -441,9 +445,11 @@ class BaseTrainer(ABC):
                     self._maybe_evaluate()
                     self._maybe_checkpoint()
                     bar.update(len(transitions))
+                    trade_stats = self._trade_statistics()
                     bar.set_postfix(
                         grad=f"{self._gradient_updates:,}",
                         ret=f"{float(np.mean(self._recent_returns())):+.6f}",
+                        win=f"{trade_stats['win_rate']:.1%}",
                         **self._progress_postfix(),
                     )
 
@@ -488,6 +494,7 @@ class BaseTrainer(ABC):
             ),
             "best_checkpoint_step": self.best_checkpoint_step,
             "legacy_selection_score": self.legacy_selection_score,
+            "training_trade_statistics": self._trade_statistics(n=None),
             "warnings": self._collect_warnings(),
         }
         (self.run_dir / "training_summary.json").write_text(
@@ -514,6 +521,7 @@ class BaseTrainer(ABC):
             self._recent_actions.append(t.action)
             self._recent_rewards.append(t.reward)
             if t.terminated or t.truncated:
+                self._record_completed_trade(t)
                 self._episode_returns.append(self._episode_reward_by_worker[worker_id])
                 self._episode_lengths.append(self._episode_steps_by_worker[worker_id])
                 self._episode_reward_by_worker[worker_id] = 0.0
@@ -549,6 +557,7 @@ class BaseTrainer(ABC):
         interval = self.config.logging.log_every_env_steps
         if self._env_steps % interval < self.config.training.collect_batch:
             diag = self._mean_recent_diag()
+            trade_stats = self._trade_statistics()
             fields: dict[str, Any] = {
                 "Environment steps": f"{self._env_steps:,}",
                 "Gradient updates": f"{self._gradient_updates:,}",
@@ -557,6 +566,8 @@ class BaseTrainer(ABC):
                 "Recent mean return": round(float(np.mean(self._recent_returns())), 6),
                 "Recent median return": round(float(np.median(self._recent_returns())), 6),
                 "Recent mean episode length": round(float(np.mean(self._recent_lengths())), 2),
+                "Recent trade win rate": f"{trade_stats['win_rate']:.2%}",
+                "Recent closed trades": int(trade_stats["closed_trades"]),
             }
             for k in ("actor_loss", "critic_loss", "alpha", "entropy", "q1"):
                 if k in diag:
@@ -577,6 +588,10 @@ class BaseTrainer(ABC):
                 gradient_updates=self._gradient_updates,
                 mean_episode_return=float(np.mean(self._recent_returns())),
                 mean_episode_length=float(np.mean(self._recent_lengths())),
+                recent_trade_win_rate=trade_stats["win_rate"],
+                recent_closed_trades=trade_stats["closed_trades"],
+                recent_winning_trades=trade_stats["winning_trades"],
+                recent_losing_trades=trade_stats["losing_trades"],
                 **diag,
             )
             self.logger.progress_block(
@@ -589,6 +604,38 @@ class BaseTrainer(ABC):
 
     def _recent_lengths(self, n: int = 200) -> list[int]:
         return self._episode_lengths[-n:] or [0]
+
+    def _record_completed_trade(self, transition: Transition) -> None:
+        """Record a terminal net trade PnL emitted by the environment."""
+        trading_info = transition.trading_info
+        if not isinstance(trading_info, dict):
+            return
+        episode_info = trading_info.get("episode")
+        if not isinstance(episode_info, dict) or not episode_info.get("position_opened"):
+            return
+        if not episode_info.get("termination_reason"):
+            return
+        value = episode_info.get("net_trade_pnl")
+        if value is None:
+            return
+        try:
+            self._trade_pnls.append(float(value))
+        except (TypeError, ValueError):
+            return
+
+    def _trade_statistics(self, n: int | None = 200) -> dict[str, float]:
+        values = self._trade_pnls if n is None else self._trade_pnls[-n:]
+        wins = sum(value > 0.0 for value in values)
+        losses = sum(value < 0.0 for value in values)
+        breakeven = sum(value == 0.0 for value in values)
+        decisive = wins + losses
+        return {
+            "closed_trades": float(len(values)),
+            "winning_trades": float(wins),
+            "losing_trades": float(losses),
+            "breakeven_trades": float(breakeven),
+            "win_rate": wins / decisive if decisive else 0.0,
+        }
 
     def _validation_specs_path(self) -> Path:
         return self.run_dir / "validation_episode_specs.json"
@@ -759,6 +806,11 @@ class BaseTrainer(ABC):
             "p75_episode_return": metrics["p75_episode_return"],
             "p90_episode_return": metrics["p90_episode_return"],
             "profitable_episode_fraction": metrics["profitable_episode_fraction"],
+            "win_rate": metrics["win_rate"],
+            "closed_trades": metrics["closed_trades"],
+            "winning_trades": metrics["winning_trades"],
+            "losing_trades": metrics["losing_trades"],
+            "breakeven_trades": metrics["breakeven_trades"],
             "worst_episode_return": metrics["worst_episode_return"],
             "best_episode_return": metrics["best_episode_return"],
             "mean_turnover_per_episode": metrics["mean_turnover_per_episode"],
@@ -792,6 +844,7 @@ class BaseTrainer(ABC):
                 "p10_episode_return",
                 "p90_episode_return",
                 "profitable_episode_fraction",
+                "win_rate",
                 "mean_turnover_per_episode",
                 "mean_executions_per_episode",
                 "mean_episode_return_excluding_usdjpy",
@@ -829,6 +882,8 @@ class BaseTrainer(ABC):
                     "Profitable episodes": round(
                         _to_float(entry.get("profitable_episode_fraction")), 4
                     ),
+                    "Trade win rate": f"{_to_float(entry.get('win_rate')):.2%}",
+                    "Closed trades": int(_to_float(entry.get("closed_trades"))),
                     "Mean turnover / episode": round(
                         _to_float(entry.get("mean_turnover_per_episode")), 4
                     ),
@@ -884,6 +939,7 @@ class BaseTrainer(ABC):
                 "episode_steps_by_worker": dict(self._episode_steps_by_worker),
                 "episode_returns": list(self._episode_returns),
                 "episode_lengths": list(self._episode_lengths),
+                "trade_pnls": list(self._trade_pnls),
             },
             rng_state={
                 "replay_meta": self.state_dicts().get("replay_meta", {}),
@@ -961,6 +1017,7 @@ class BaseTrainer(ABC):
         self._episode_steps_by_worker = {int(k): int(v) for k, v in dict(steps).items()}
         self._episode_returns = [float(v) for v in trainer_state.get("episode_returns", []) or []]
         self._episode_lengths = [int(v) for v in trainer_state.get("episode_lengths", []) or []]
+        self._trade_pnls = [float(v) for v in trainer_state.get("trade_pnls", []) or []]
         self._restore_rng_state(state.get("rng", {}) or {})
         print(f"Resumed from {path} at env_steps={self._env_steps}")
 
@@ -1005,6 +1062,7 @@ class BaseTrainer(ABC):
             ),
             "best_checkpoint_step": self.best_checkpoint_step,
             "legacy_selection_score": self.legacy_selection_score,
+            "training_trade_statistics": self._trade_statistics(n=None),
             "wall_seconds": 0.0,
             "steps_per_second": 0.0,
             "workers_configured": self._resolved_num_workers,
@@ -1139,6 +1197,7 @@ class BaseTrainer(ABC):
             ),
             "best_checkpoint_step": self.best_checkpoint_step,
             "legacy_selection_score": self.legacy_selection_score,
+            "training_trade_statistics": self._trade_statistics(n=None),
             "wall_seconds": round(wall, 2),
             "steps_per_second": round(self._env_steps / wall, 1) if wall > 0 else 0.0,
             "workers_configured": self._resolved_num_workers,

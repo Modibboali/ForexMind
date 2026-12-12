@@ -231,6 +231,8 @@ class PolicyEvaluator:
                 "mean_episode_return": report["mean_episode_return"],
                 "median_episode_return": report["median_episode_return"],
                 "profitable_episode_fraction": report["profitable_episode_fraction"],
+                "win_rate": report["win_rate"],
+                "closed_trades": report["closed_trades"],
             }
             comparisons[name] = paired_comparison(policy_evaluation.metrics, report)
             comparisons[name].pop("pairs")

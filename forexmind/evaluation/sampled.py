@@ -52,6 +52,17 @@ def action_summary(trajectories: list[Trajectory]) -> dict[str, float]:
     return diagnostic.summary()
 
 
+def _closed_trade_pnl(traj: Trajectory) -> float | None:
+    """Return realized PnL for a closed episode trade, if one exists."""
+    if not traj.trade_log or not len(traj.position_units):
+        return None
+    # An entry-only trade is censored and cannot yet be classified as a win
+    # or loss.  Episodic evaluation normally closes at timeout.
+    if abs(float(traj.position_units[-1])) > 1e-12:
+        return None
+    return float(sum(float(entry.get("realized_pnl", 0.0)) for entry in traj.trade_log))
+
+
 def episode_result(traj: Trajectory, periods_per_year: float) -> dict[str, Any]:
     if not np.isfinite(periods_per_year) or periods_per_year <= 0:
         raise ValueError("Annualization must be finite and positive")
@@ -66,6 +77,7 @@ def episode_result(traj: Trajectory, periods_per_year: float) -> dict[str, Any]:
     with np.errstate(over="ignore"):
         metrics: dict[str, Any] = compute_series_metrics(traj.log_returns, periods_per_year)
     diag = action_summary([traj])
+    trade_pnl = _closed_trade_pnl(traj)
     indices = cast(list[int], traj.info.get("action_indices", []))
     infos = cast(list[dict[str, Any]], traj.info.get("action_diagnostics", []))
     categorical = len(indices) == traj.n_steps
@@ -108,6 +120,7 @@ def episode_result(traj: Trajectory, periods_per_year: float) -> dict[str, Any]:
         "initial_timestamp": traj.info.get("initial_timestamp"),
         "final_timestamp": str(traj.timestamps[-1]),
         "total_return": float(traj.equity[-1] / traj.equity[0] - 1),
+        "trade_pnl": trade_pnl,
         "cumulative_log_return": float(traj.log_returns.sum()),
         "mean_step_reward": float(traj.rewards.mean()),
         "step_volatility": metrics["per_period_volatility"],
@@ -165,6 +178,7 @@ def episode_result(traj: Trajectory, periods_per_year: float) -> dict[str, Any]:
 def summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     keys = (
         "total_return",
+        "trade_pnl",
         "cumulative_log_return",
         "mean_step_reward",
         "step_volatility",
@@ -184,10 +198,16 @@ def summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     stats = {key: distribution([r[key] for r in rows if r[key] is not None]) for key in keys}
     turnover = stats["turnover"]
+    trade_pnls = [float(r["trade_pnl"]) for r in rows if r["trade_pnl"] is not None]
+    winning_trades = sum(pnl > 0.0 for pnl in trade_pnls)
+    losing_trades = sum(pnl < 0.0 for pnl in trade_pnls)
+    breakeven_trades = sum(pnl == 0.0 for pnl in trade_pnls)
+    decisive_trades = winning_trades + losing_trades
     return {
         "episode_count": len(rows),
         "episode_statistics": stats,
         "mean_episode_return": stats["total_return"]["mean"],
+        "mean_trade_pnl": stats["trade_pnl"]["mean"],
         "mean_episode_log_return": stats["cumulative_log_return"]["mean"],
         "median_episode_return": stats["total_return"]["median"],
         "episode_return_std": stats["total_return"]["std"],
@@ -198,6 +218,11 @@ def summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "worst_episode_return": stats["total_return"]["min"],
         "best_episode_return": stats["total_return"]["max"],
         "profitable_episode_fraction": sum(r["total_return"] > 0 for r in rows) / len(rows),
+        "closed_trades": len(trade_pnls),
+        "winning_trades": winning_trades,
+        "losing_trades": losing_trades,
+        "breakeven_trades": breakeven_trades,
+        "win_rate": winning_trades / decisive_trades if decisive_trades else 0.0,
         "total_turnover_all_episodes": sum(r["turnover"] for r in rows),
         **{f"{k}_turnover_per_episode": turnover[k] for k in ("mean", "median", "min", "max")},
         "mean_executions_per_episode": stats["actual_executions"]["mean"],
