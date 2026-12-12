@@ -869,10 +869,19 @@ python -m tools.evaluate_checkpoint_curve --checkpoint-dir runs/ppo_run/checkpoi
 
 # Run resumable, real chronological validation per instrument
 python -m tools.evaluate_chronological_checkpoint --checkpoint runs/ppo_run/checkpoints/best.pt
+# Limit the continuous account to 50,000 M5 decisions per instrument
+python -m tools.evaluate_chronological_checkpoint --checkpoint runs/ppo_run/checkpoints/best.pt --steps 50000
 
 # Worker-throughput sweep for machine sizing
 python -m tools.benchmark_training --workers 1 2 4 8 16
 ```
+
+Chronological evaluation uses one persistent account per instrument. It
+disables the training-only terminal trade reward, allows a new trade after a
+voluntary close, carries balance/equity across the full path, and liquidates
+any remaining position at the path end. Reports include return, drawdown,
+risk-adjusted metrics, turnover, closed-trade count, and win rate. Instruments
+remain separate accounts and are not combined into a fictional portfolio.
 
 ### Checkpoints
 

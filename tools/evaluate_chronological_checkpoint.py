@@ -32,11 +32,21 @@ def _write_json(path: Path, value: Any) -> None:
     temporary.replace(path)
 
 
-def _completed_report(path: Path, checkpoint_sha256: str) -> dict[str, Any] | None:
+def _completed_report(
+    path: Path, checkpoint_sha256: str, steps: int | None
+) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     report = json.loads(path.read_text(encoding="utf-8"))
-    return report if report.get("checkpoint_sha256") == checkpoint_sha256 else None
+    return (
+        report
+        if (
+            report.get("checkpoint_sha256") == checkpoint_sha256
+            and report.get("steps") == steps
+            and report.get("continuous_trading") is True
+        )
+        else None
+    )
 
 
 def main() -> None:
@@ -46,6 +56,12 @@ def main() -> None:
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
     parser.add_argument("--instruments", nargs="*", default=[])
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--steps",
+        type=int,
+        default=None,
+        help="Number of chronological decisions per instrument (default: full split).",
+    )
     parser.add_argument("--out", default="data/reports/stage35_chronological")
     parser.add_argument("--combine-only", action="store_true")
     args = parser.parse_args()
@@ -85,7 +101,7 @@ def main() -> None:
     if not args.combine_only:
         for instrument in selected:
             path = out / f"{instrument}.json"
-            if _completed_report(path, digest) is not None:
+            if _completed_report(path, digest, args.steps) is not None:
                 print(f"skip {instrument}: matching completed report", flush=True)
                 continue
             print(f"start {instrument} chronological {args.split}", flush=True)
@@ -95,24 +111,29 @@ def main() -> None:
                 split=args.split,
                 instruments=[instrument],
                 seed=args.seed + configured.index(instrument),
+                steps=args.steps,
             )
             report = {
                 "checkpoint": str(checkpoint.resolve()),
                 "checkpoint_sha256": digest,
                 "checkpoint_step": int(state.get("env_steps", 0)),
                 "dataset_backend": backend,
+                "steps": args.steps,
                 **result["per_instrument"][instrument],
             }
             _write_json(path, report)
             print(
                 f"done {instrument}: periods={report['n_periods']} "
-                f"return={report['total_return']:+.8f} sharpe={report['sharpe']:+.4f}",
+                f"return={report['total_return']:+.8f} "
+                f"sharpe={report['sharpe']:+.4f} "
+                f"win_rate={report['win_rate']:.2%} "
+                f"closed_trades={report['closed_trades']}",
                 flush=True,
             )
 
     reports: dict[str, Any] = {}
     for instrument in configured:
-        completed = _completed_report(out / f"{instrument}.json", digest)
+        completed = _completed_report(out / f"{instrument}.json", digest, args.steps)
         if completed is not None:
             reports[instrument] = completed
     summary = {
@@ -127,6 +148,7 @@ def main() -> None:
         "checkpoint_step": int(state.get("env_steps", 0)),
         "split": args.split,
         "seed": args.seed,
+        "steps": args.steps,
         "completed_instruments": sorted(reports),
         "missing_instruments": sorted(set(configured) - set(reports)),
         "per_instrument": reports,

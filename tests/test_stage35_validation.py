@@ -185,6 +185,9 @@ def test_chronological_evaluator_uses_one_full_strictly_ordered_account_path() -
         encoder.config.spec.encoded_shape[0], ModelConfig(hidden_dim=16, num_layers=2)
     )
     evaluator = ChronologicalEvaluator(dataset, env, encoder, window)
+    assert env.reward.episodic_trade_reward_enabled is True
+    assert evaluator.runner.env_config.reward.episodic_trade_reward_enabled is False
+    assert evaluator.runner.env_config.close_at_episode_end is True
     result = evaluator.evaluate(policy, "ppo", instruments=["EURUSD"], seed=42)
     report = result["per_instrument"]["EURUSD"]
     spec = chronological_spec(dataset, "EURUSD", "validation", 8, 42)
@@ -202,6 +205,10 @@ def test_chronological_evaluator_uses_one_full_strictly_ordered_account_path() -
     assert report["periods_per_year"] > 0
     assert np.isfinite(report["sharpe"])
     assert report["portfolio_sharpe"] == report["sharpe"]
+    assert report["continuous_trading"] is True
+    assert report["episodic_trade_reward_enabled"] is False
+    assert report["terminal_liquidation_requested"] is True
+    assert 0.0 <= report["win_rate"] <= 1.0
 
 
 def test_chronological_report_rejects_duplicate_timestamps() -> None:
@@ -220,3 +227,11 @@ def test_chronological_report_rejects_duplicate_timestamps() -> None:
     trajectory.timestamps[1] = trajectory.timestamps[0]
     with pytest.raises(ValueError, match="strictly increasing"):
         chronological_instrument_report(trajectory)
+
+
+def test_chronological_spec_supports_a_fixed_number_of_steps() -> None:
+    from tests.test_training_eval import _ds
+
+    spec = chronological_spec(_ds(), "EURUSD", "validation", 8, 42, horizon=5)
+    assert spec.horizon == 5
+    assert spec.end_index - spec.start_index == 5
