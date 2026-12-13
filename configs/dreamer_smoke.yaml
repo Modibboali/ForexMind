@@ -1,0 +1,40 @@
+# Small CPU-compatible DreamerV3 configuration for integration smoke tests.
+algorithm:
+  name: dreamer
+training:
+  total_env_steps: 128
+environment:
+  split: train
+  context_length: 64
+  horizon: 16
+  max_episode_steps: 16
+  instruments: [EURUSD]
+compute:
+  learner_device: cpu
+  torch_threads: 1
+  dataset_backend: auto
+  seed: 42
+logging:
+  checkpoint_every_env_steps: 64
+  run_dir: runs_dreamer
+dreamer:
+  context_length: 64
+  market_features: 5
+  account_features: 10
+  time_features: 14
+  instrument_features: 7
+  action_dim: 10
+  market_hidden_dim: 32
+  account_hidden_dim: 16
+  time_hidden_dim: 16
+  instrument_embedding_dim: 8
+  feature_dim: 64
+  rssm_hidden_dim: 64
+  stochastic_groups: 4
+  stochastic_classes: 8
+  model_hidden_dim: 64
+  reward_bins: 51
+  imagination_horizon: 5
+  batch_size: 2
+  sequence_length: 8
+  replay_capacity: 128
