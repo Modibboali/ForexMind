@@ -135,24 +135,51 @@ class ObservationEncoder:
 
     def encode_account(self, obs: Phase1Observation) -> np.ndarray:
         a = obs.account
-        init = float(self._initial)
-        equity = float(a.equity)
-        units = float(a.position_units)
+        # Use the actual episode baseline when capital is randomized.  The
+        # fallback keeps manually constructed legacy observations compatible.
+        raw_initial = getattr(a, "initial_balance", self._initial)
+        try:
+            initial = float(raw_initial)
+        except (TypeError, ValueError, OverflowError):
+            initial = float(self._initial)
+        if not math.isfinite(initial) or initial <= 0.0:
+            initial = float(self._initial)
+        if not math.isfinite(initial) or initial <= 0.0:
+            initial = 1.0
+
+        def finite(value: object, default: float = 0.0) -> float:
+            try:
+                result = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return default
+            return result if math.isfinite(result) else default
+
+        init = initial
+        equity = finite(a.equity)
+        units = finite(a.position_units)
+        gross = finite(a.gross_exposure)
+        entry = finite(a.entry_price)
+        unrealized = finite(a.unrealized_pnl)
+        realized = finite(a.realized_pnl)
+        margin_used = finite(a.margin_used)
+        free_margin = finite(a.free_margin)
+        drawdown = finite(a.drawdown)
 
         if units == 0.0 or equity <= 0.0:
             position_exposure = 0.0
         else:
-            position_exposure = math.copysign(float(a.gross_exposure) / equity, units)
-        if units != 0.0 and float(a.entry_price) > 0.0:
-            entry_distance = float(a.unrealized_pnl) / (units * float(a.entry_price))
+            position_exposure = math.copysign(gross / equity, units)
+        denominator = units * entry
+        if units != 0.0 and entry > 0.0 and denominator != 0.0:
+            entry_distance = unrealized / denominator
         else:
             entry_distance = 0.0
 
-        margin_util = float(a.margin_used) / equity if equity > 0.0 else 0.0
-        free_margin_ratio = float(a.free_margin) / equity if equity > 0.0 else 0.0
+        margin_util = margin_used / equity if equity > 0.0 else 0.0
+        free_margin_ratio = free_margin / equity if equity > 0.0 else 0.0
         leverage_used = (
-            float(a.gross_exposure) / equity
-            if equity > 0.0 and float(a.gross_exposure) > 0.0
+            gross / equity
+            if equity > 0.0 and gross > 0.0
             else 0.0
         )
         leverage_used = float(np.clip(leverage_used, 0.0, self.config.max_leverage_feature))
@@ -163,17 +190,19 @@ class ObservationEncoder:
                 position_exposure,  # signed exposure relative to equity
                 units / init,  # position units per unit of initial capital
                 entry_distance,  # (mid - entry)/entry
-                float(a.unrealized_pnl) / init,
-                float(a.realized_pnl) / init,
+                unrealized / init,
+                realized / init,
                 equity / init - 1.0,  # equity return from initial
-                float(a.drawdown) / init,
+                drawdown / init,
                 margin_util,
                 free_margin_ratio,
                 leverage_used,
             ],
             dtype=self._dtype,
         )
-        return self._account_normalizer.transform(vec)
+        return np.nan_to_num(
+            self._account_normalizer.transform(vec), nan=0.0, posinf=0.0, neginf=0.0
+        ).astype(self._dtype, copy=False)
 
     # -- time -----------------------------------------------------------------
 

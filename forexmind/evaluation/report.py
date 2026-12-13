@@ -62,7 +62,10 @@ def env_config_to_dict(config: EnvironmentConfig) -> dict[str, object]:
                 str(config.margin.max_leverage) if config.margin.max_leverage is not None else None
             ),
         },
-        "reward": {"reward_type": config.reward.reward_type},
+        "reward": {
+            "reward_type": config.reward.reward_type,
+            "episodic_trade_reward_enabled": config.reward.episodic_trade_reward_enabled,
+        },
         "sizing": {
             "mode": config.sizing.mode,
             "fixed_units": str(config.sizing.fixed_units),
@@ -72,8 +75,16 @@ def env_config_to_dict(config: EnvironmentConfig) -> dict[str, object]:
         "execution_timing": config.execution_timing,
         "mtm_price": config.mtm_price,
         "close_at_episode_end": config.close_at_episode_end,
+        "max_episode_steps": config.max_episode_steps,
         "horizon": config.horizon,
         "observation_window": config.observation_window,
+        "initial_balance_min": (
+            str(config.initial_balance_min) if config.initial_balance_min is not None else None
+        ),
+        "initial_balance_max": (
+            str(config.initial_balance_max) if config.initial_balance_max is not None else None
+        ),
+        "initial_balance_sampling": config.initial_balance_sampling,
     }
 
 

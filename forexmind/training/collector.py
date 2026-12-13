@@ -236,6 +236,9 @@ class EnvWorker:
                         "net_trade_pnl",
                         "transaction_costs",
                         "terminal_reward",
+                        "initial_balance",
+                        "completed_trades",
+                        "trade_reward",
                     )
                     if key in env_info
                 },

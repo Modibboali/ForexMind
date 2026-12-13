@@ -72,7 +72,7 @@ def build_test_episode_specs(
     *,
     split: str = "test",
     n_episodes: int = 100,
-    horizon: int = 512,
+    horizon: int = 320,
     context_length: int = 64,
     seed: int = 42,
 ) -> list[EpisodeSpec]:
@@ -209,7 +209,7 @@ def benchmark_test_split(
     algorithm: str = "sac",
     split: str = "test",
     n_episodes: int = 100,
-    horizon: int = 512,
+    horizon: int = 320,
     seed: int = 42,
     baseline_agents: tuple[str, ...] = BASELINE_AGENTS,
 ) -> dict[str, Any]:

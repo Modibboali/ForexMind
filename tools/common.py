@@ -115,7 +115,10 @@ def environment_config_from_dict(d: dict[str, Any]) -> EnvironmentConfig:
             if mg.get("max_leverage") is not None
             else None,
         ),
-        reward=RewardConfig(reward_type=str(rw["reward_type"])),
+        reward=RewardConfig(
+            reward_type=str(rw["reward_type"]),
+            episodic_trade_reward_enabled=bool(rw.get("episodic_trade_reward_enabled", False)),
+        ),
         sizing=PositionSizingConfig(
             mode=str(sz["mode"]), fixed_units=Decimal(str(sz["fixed_units"]))
         ),
@@ -124,8 +127,12 @@ def environment_config_from_dict(d: dict[str, Any]) -> EnvironmentConfig:
         execution_timing=str(d["execution_timing"]),
         mtm_price=str(d["mtm_price"]),
         close_at_episode_end=bool(d["close_at_episode_end"]),
-        horizon=None,
+        max_episode_steps=int(d.get("max_episode_steps", 320)),
+        horizon=int(d["horizon"]) if d.get("horizon") is not None else None,
         observation_window=int(d["observation_window"]),
+        initial_balance_min=d.get("initial_balance_min"),
+        initial_balance_max=d.get("initial_balance_max"),
+        initial_balance_sampling=str(d.get("initial_balance_sampling", "log_uniform")),
     )
 
 

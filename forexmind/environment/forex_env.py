@@ -16,6 +16,7 @@ margin model, reward service) rather than containing all financial logic.
 
 from __future__ import annotations
 
+import math
 from decimal import Decimal
 
 import numpy as np
@@ -99,8 +100,10 @@ class ForexEnvironment:
         self._horizon_steps = 0
         self._prev_equity = Decimal(0)
         self._initial_episode_equity = Decimal(0)
+        self._initial_balance = Decimal(0)
         self._steps_taken = 0
         self._trade_opened = False
+        self._completed_trades = 0
         self._voluntary_closed = False
         self._timeout = False
         self._termination_reason: str | None = None
@@ -122,10 +125,10 @@ class ForexEnvironment:
     ) -> tuple[Observation, dict[str, object]]:
         """Start a new episode.
 
-        ``seed`` controls any randomness (episode start sampling).  ``horizon``
-        overrides the configured episode length (in steps).  ``start_index``
-        pins the first M5 observation index (used for reproducibility and
-        evaluation on explicit time ranges).
+        ``seed`` controls episode-start and initial-balance sampling.
+        ``horizon`` overrides the configured episode length (in steps).
+        ``start_index`` pins the first M5 observation index (used for
+        reproducibility and evaluation on explicit time ranges).
         """
         instr = self._resolve_instrument(instrument)
         self._instrument = instr
@@ -142,6 +145,7 @@ class ForexEnvironment:
         self._done = False
         self._steps_taken = 0
         self._trade_opened = False
+        self._completed_trades = 0
         self._voluntary_closed = False
         self._timeout = False
         self._termination_reason = None
@@ -167,10 +171,12 @@ class ForexEnvironment:
         self._obs_idx = start_index
         self._start_index = start_index
 
-        # Fresh account.
+        # Fresh account.  The draw happens exactly once per reset, from the
+        # reset-owned RNG, so the sampled capital is reproducible with seed.
+        self._initial_balance = self._sample_initial_balance()
         self._portfolio = Portfolio(
             instr,
-            self.config.margin.initial_balance,
+            self._initial_balance,
             account_currency=self.config.account_currency,
             converter=self._converter,
         )
@@ -209,36 +215,70 @@ class ForexEnvironment:
 
         i = self._obs_idx
         act = resolve_action(action)
+        # ``episodic_trade_reward_enabled`` is retained as an explicit legacy
+        # single-trade mode.  The default is continuous multi-trade trading.
         episodic = self.config.reward.episodic_trade_reward_enabled
         exec_idx = int(self._exec_m1_idx[i])
         if exec_idx >= len(self._m1):
             # The dataset ended before another execution bar.  This is an
-            # external data boundary, not the configured trading horizon.
+            # external data boundary, not the configured trading horizon.  A
+            # live position is still closed at the last known mark so no open
+            # exposure leaks out of the episode.
+            trade = None
+            execution = None
+            if not self._portfolio.position.is_flat:
+                execution, trade = self._close_at_current_mid(
+                    timestamp=pd.Timestamp(self._m5.iloc[i][TIMESTAMP]),
+                    exit_reason="data_boundary",
+                )
+                if trade is not None and trade.units_after == 0:
+                    self._completed_trades += 1
+            self._timeout = True
+            self._termination_reason = "data_boundary"
             self._done = True
-            obs_idx = min(i + 1, len(self._m5) - 1)
+            obs_idx = i
             self._obs_idx = obs_idx
             obs = self._build_observation(obs_idx)
+            reward = (
+                self._reward.completed_trade_reward(
+                    self._completed_trade_pnl(trade), self._initial_episode_equity
+                )
+                if trade is not None and trade.units_after == 0
+                else (self._reward.idle_reward() if self._completed_trades == 0 else 0.0)
+            )
             info = self._build_info(
                 obs,
-                reward=0.0,
+                reward=reward,
                 terminated=False,
                 truncated=True,
-                trade=None,
-                execution=None,
+                trade=trade,
+                execution=execution,
                 liquidation=False,
             )
+            info["action_diagnostics"] = {
+                "units_before": float(self._portfolio.position.units),
+                "units_after_policy": float(self._portfolio.position.units),
+                "units_after_step": float(self._portfolio.position.units),
+                "position_changes": 0,
+                "actual_executions": 0,
+                "sign_reversals": 0,
+                "turnover": 0.0,
+                "forced_executions": int(trade is not None),
+                "forced_turnover": 0.0,
+                "ignored_action": 0,
+            }
             self._last_info = info
-            return obs, 0.0, False, True, info
+            return obs, reward, False, True, info
 
         exec_mid = _dec(float(self._m1.iloc[exec_idx][OPEN]))
         exec_ts = pd.Timestamp(self._m1.iloc[exec_idx][TIMESTAMP])
         current_units = self._portfolio.position.units
         decision_equity = self._portfolio.equity
 
-        # A single-trade episode has only three meaningful position actions:
-        # open from flat, hold while open, and close with FLAT.  Directional
-        # actions while a position is open are intentionally ignored, which
-        # prevents both reversals and a second entry in the same episode.
+        # A position has only three meaningful transitions: open from flat,
+        # hold while open, and close with FLAT.  Directional actions while a
+        # position is open are intentionally ignored, preventing reversals;
+        # after FLAT, a later action may open the next trade in this episode.
         ignored_action = False
         if act.is_hold:
             target_units = current_units
@@ -266,6 +306,8 @@ class ForexEnvironment:
             if current_units == 0 and target_units != 0:
                 self._trade_opened = True
                 self._entry_execution = report
+            if closing:
+                self._voluntary_closed = True
         # Keep the policy-triggered execution separate from a possible
         # margin/timeout close below.  ``report`` is intentionally replaced
         # by the forced-close report when that happens, but action diagnostics
@@ -302,18 +344,7 @@ class ForexEnvironment:
             self._voluntary_closed = True
             self._termination_reason = "voluntary_close"
         elif self._steps_taken >= self._horizon_steps:
-            if not episodic:
-                truncated = True
-                if self.config.close_at_episode_end and not self._portfolio.position.is_flat:
-                    forced = True
-                    report, trade = self._close_at_current_mid(
-                        timestamp=pd.Timestamp(self._m5.iloc[next_idx][TIMESTAMP]),
-                        exit_reason="legacy_episode_end",
-                    )
-                # Legacy mode deliberately retains Gymnasium time-limit
-                # semantics and per-step equity rewards.
-                self._termination_reason = "legacy_horizon"
-            else:
+            if episodic:
                 terminated = True
                 forced = not self._portfolio.position.is_flat
                 self._timeout = forced
@@ -325,6 +356,29 @@ class ForexEnvironment:
                     self._termination_reason = "timeout_open_position"
                 else:
                     self._termination_reason = "timeout_no_trade"
+            else:
+                # A configured horizon is a time limit, never a market/account
+                # termination.  Close any open position at the already-known
+                # current mark using the same costed execution path.
+                truncated = True
+                if not self._portfolio.position.is_flat:
+                    forced = True
+                    report, trade = self._close_at_current_mid(
+                        timestamp=pd.Timestamp(self._m5.iloc[next_idx][TIMESTAMP]),
+                        exit_reason="timeout",
+                    )
+                    self._timeout = True
+                    self._termination_reason = "timeout_open_position"
+                elif self._completed_trades == 0 and not (
+                    trade is not None and trade.units_after == 0
+                ):
+                    self._termination_reason = "timeout_no_trade"
+                else:
+                    self._termination_reason = "timeout_after_trades"
+
+        completed_trade = trade if trade is not None and trade.units_after == 0 else None
+        if completed_trade is not None:
+            self._completed_trades += 1
 
         if terminated and episodic:
             self._terminal_reward_issued = True
@@ -344,7 +398,21 @@ class ForexEnvironment:
         elif episodic:
             reward = 0.0
         else:
-            reward = self._reward.reward(self._prev_equity, self._portfolio.equity)
+            if completed_trade is not None:
+                if self._termination_reason == "timeout_open_position":
+                    reward = self._reward.timeout_reward(
+                        self._completed_trade_pnl(completed_trade), self._initial_episode_equity
+                    )
+                else:
+                    reward = self._reward.completed_trade_reward(
+                        self._completed_trade_pnl(completed_trade), self._initial_episode_equity
+                    )
+            elif truncated and self._completed_trades == 0:
+                reward = self._reward.idle_reward()
+            else:
+                # Continuous mode is outcome-based: floating PnL and a flat
+                # state after a valid trade do not create a second reward.
+                reward = 0.0
 
         self._prev_equity = self._portfolio.equity
         self._obs_idx = next_idx
@@ -650,6 +718,7 @@ class ForexEnvironment:
             base_currency=snap.base_currency,
             quote_currency=snap.quote_currency,
             raw_unrealized_pnl=self._portfolio.raw_unrealized_pnl,
+            initial_balance=self._portfolio.initial_balance,
         )
         time_info = TimeInfo(
             timestamp=ts,
@@ -729,6 +798,12 @@ class ForexEnvironment:
             "termination_reason": self._termination_reason,
             "terminal_reward": reward if terminated else 0.0,
             "initial_episode_equity": self._initial_episode_equity,
+            "initial_balance": self._initial_balance,
+            "initial_balance_sampling": self.config.initial_balance_sampling,
+            "completed_trades": self._completed_trades,
+            "trade_reward": (
+                reward if trade is not None and trade.units_after == 0 else 0.0
+            ),
         }
         if trade is not None:
             if trade.executed_units:
@@ -776,11 +851,7 @@ class ForexEnvironment:
             info["exit_price"] = diagnostic_trade.exit_price
             info["exit_costs"] = diagnostic_trade.exit_costs
             info["gross_trade_pnl"] = diagnostic_trade.gross_realized_pnl
-            info["net_trade_pnl"] = (
-                self._portfolio.realized_pnl
-                if last_trade is not None
-                else diagnostic_trade.net_realized_pnl
-            )
+            info["net_trade_pnl"] = diagnostic_trade.net_realized_pnl
             info["transaction_costs"] = diagnostic_trade.transaction_costs
             info["exit_reason"] = diagnostic_trade.exit_reason
         else:
@@ -788,6 +859,36 @@ class ForexEnvironment:
             info["net_trade_pnl"] = Decimal(0)
             info["transaction_costs"] = Decimal(0)
         return info
+
+    def _completed_trade_pnl(self, trade: TradeResult) -> Decimal:
+        """Return the ledger PnL for the just-closed trade, including entry costs."""
+        assert self._portfolio is not None
+        last_trade = self._portfolio.last_trade
+        if last_trade is not None:
+            return last_trade.net_realized_pnl
+        return trade.realized_pnl
+
+    def _sample_initial_balance(self) -> Decimal:
+        """Sample episode capital once, or return the configured fixed value."""
+        minimum = self.config.initial_balance_min
+        maximum = self.config.initial_balance_max
+        if minimum is None or maximum is None:
+            return self.config.margin.initial_balance
+
+        low = _dec(minimum)
+        high = _dec(maximum)
+        mode = self.config.initial_balance_sampling
+        if mode == "fixed" or low == high:
+            return low
+        if mode == "uniform":
+            value = self._rng.uniform(float(low), float(high))
+        else:
+            # Validation guarantees positive finite bounds for log-uniform.
+            value = math.exp(self._rng.uniform(math.log(float(low)), math.log(float(high))))
+        sampled = _dec(value)
+        if not sampled.is_finite() or sampled <= 0:
+            raise EnvironmentError("initial balance sampler produced a non-finite value")
+        return sampled
 
 
 def make_environment(

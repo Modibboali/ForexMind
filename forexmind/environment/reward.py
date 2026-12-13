@@ -1,8 +1,8 @@
-"""Reward calculations for legacy and single-trade episodes.
+"""Reward calculations for continuous and legacy single-trade episodes.
 
 The legacy equity-return method remains available for older callers.  The
-episodic environment uses :meth:`terminal_trade_reward`, so intermediate
-market/equity changes never become policy rewards.
+continuous environment uses the same normalized trade outcome for each
+newly completed trade; it does not reuse cumulative episode PnL.
 """
 
 from __future__ import annotations
@@ -65,6 +65,20 @@ class RewardService:
         if self.config.max_reward is not None:
             result = min(result, float(self.config.max_reward))
         return result
+
+    def completed_trade_reward(
+        self,
+        net_trade_pnl: float | str | Decimal,
+        initial_episode_equity: float | str | Decimal,
+    ) -> float:
+        """Reward one newly completed trade, including its costs.
+
+        This intentionally delegates to the legacy formula.  The caller must
+        pass the incremental ``TradeResult.realized_pnl`` rather than the
+        portfolio's cumulative realized PnL, preventing double counting when an
+        episode contains multiple trades.
+        """
+        return self.terminal_trade_reward(net_trade_pnl, initial_episode_equity)
 
     def idle_reward(self) -> float:
         """Terminal reward for an episode in which no trade was opened."""

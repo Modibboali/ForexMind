@@ -208,9 +208,9 @@ class RewardConfig:
     """Reward service configuration.
 
     ``reward_type`` is retained for the legacy equity-return API.  The default
-    environment mode uses a single terminal trade reward instead: all
-    non-terminal transitions return zero and the completed trade is normalized
-    by the episode's initial equity.
+    environment mode emits a normalized outcome when each trade completes;
+    non-close transitions return zero and each trade is normalized by the
+    episode's initial equity.
 
     ``min_reward`` / ``max_reward`` are *numerical-stability* bounds, not a
     change to the trading problem: when equity collapses to ``<= 0`` the log
@@ -226,7 +226,9 @@ class RewardConfig:
     max_reward: float | None = None  # optional finite ceiling
     idle_penalty: float = 0.001
     timeout_penalty: float = 0.002
-    episodic_trade_reward_enabled: bool = True
+    # Legacy single-trade mode.  The default is continuous trading: a flat
+    # action closes the current trade but does not end the episode.
+    episodic_trade_reward_enabled: bool = False
 
     def __post_init__(self) -> None:
         if self.idle_penalty < 0:
@@ -261,10 +263,15 @@ class EnvironmentConfig:
     # observed M5 close (see README, "No-lookahead policy").
     execution_timing: str = "next_m1_open"
     mtm_price: str = "mid"  # "mid" or "bid_ask" (unrealized PnL mark price)
-    close_at_episode_end: bool = False  # legacy option; episodic mode liquidates at timeout
-    max_episode_steps: int = 720
+    close_at_episode_end: bool = False  # retained for older callers
+    max_episode_steps: int = 320
     horizon: int | None = None  # legacy per-reset/training override
     observation_window: int = 12  # recent M5 bars exposed in the observation
+    # Optional per-episode initial-capital randomization.  When either bound
+    # is omitted, the fixed margin.initial_balance is used for compatibility.
+    initial_balance_min: Decimal | float | str | None = None
+    initial_balance_max: Decimal | float | str | None = None
+    initial_balance_sampling: str = "log_uniform"
 
     def __post_init__(self) -> None:
         if self.decision_interval_minutes <= 0:
@@ -284,6 +291,21 @@ class EnvironmentConfig:
             raise ValueError("observation_window must be > 0")
         if not self.account_currency:
             raise ValueError("account_currency must be a non-empty currency code")
+        if self.initial_balance_sampling not in ("fixed", "uniform", "log_uniform"):
+            raise ValueError(
+                "initial_balance_sampling must be 'fixed', 'uniform', or 'log_uniform'"
+            )
+        if (self.initial_balance_min is None) != (self.initial_balance_max is None):
+            raise ValueError("initial_balance_min and initial_balance_max must be set together")
+        if self.initial_balance_min is not None and self.initial_balance_max is not None:
+            minimum = _dec(self.initial_balance_min)
+            maximum = _dec(self.initial_balance_max)
+            if not minimum.is_finite() or not maximum.is_finite() or minimum <= 0:
+                raise ValueError("initial balance bounds must be finite and > 0")
+            if maximum < minimum:
+                raise ValueError("initial_balance_max must be >= initial_balance_min")
+            if self.initial_balance_sampling == "log_uniform" and minimum <= 0:
+                raise ValueError("log-uniform initial balance sampling requires a positive minimum")
 
 
 def default_config(
@@ -299,10 +321,13 @@ def default_config(
     max_reward: float | None = None,
     idle_penalty: float = 0.001,
     timeout_penalty: float = 0.002,
-    episodic_trade_reward_enabled: bool = True,
-    max_episode_steps: int = 720,
+    episodic_trade_reward_enabled: bool = False,
+    max_episode_steps: int = 320,
     account_currency: str = "USD",
     instrument_spreads: dict[str, float] | None = None,
+    initial_balance_min: float | str | Decimal | None = "5",
+    initial_balance_max: float | str | Decimal | None = "1000",
+    initial_balance_sampling: str = "log_uniform",
 ) -> EnvironmentConfig:
     """Convenience factory for a sensible default Phase-1 configuration."""
     return EnvironmentConfig(
@@ -325,4 +350,7 @@ def default_config(
         ),
         max_episode_steps=max_episode_steps,
         account_currency=account_currency,
+        initial_balance_min=initial_balance_min,
+        initial_balance_max=initial_balance_max,
+        initial_balance_sampling=initial_balance_sampling,
     )

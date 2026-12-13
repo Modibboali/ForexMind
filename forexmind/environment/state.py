@@ -106,6 +106,9 @@ class AccountState:
     base_currency: str = ""
     quote_currency: str = ""
     raw_unrealized_pnl: Decimal = Decimal("0")
+    # The episode's sampled starting capital.  This is metadata used by the
+    # encoder; it does not add a neural-network feature.
+    initial_balance: Decimal | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -123,6 +126,7 @@ class AccountState:
             "base_currency": self.base_currency,
             "quote_currency": self.quote_currency,
             "raw_unrealized_pnl": self.raw_unrealized_pnl,
+            "initial_balance": self.initial_balance,
         }
 
 

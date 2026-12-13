@@ -45,7 +45,7 @@ class EvaluationConfig:
     split: str = "test"
     episodes: int = 100
     seed: int = 42
-    horizon: int = 512
+    horizon: int = 320
     context_length: int = 64
     periods_per_year: float | None = None  # None = "auto" from split data
     save_curves: bool = True  # store equity/timestamps in reports
@@ -140,7 +140,8 @@ class EvaluationRunner:
             horizon=spec.horizon,
         )
         initial_equity = _to_float(info["equity"])
-        initial_balance = float(self.env_config.margin.initial_balance)
+        # The environment may sample starting capital per episode.
+        initial_balance = _to_float(info.get("initial_balance"), initial_equity)
         initial_timestamp = str(obs.timestamp)
         account_history: list[dict[str, float]] = []
 

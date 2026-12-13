@@ -97,7 +97,7 @@ class PolicyEvaluator:
         window_config: WindowConfig | None = None,
         selection_metric: str = DEFAULT_SELECTION_METRIC,
         lambda_drawdown: float = 1.0,
-        eval_horizon: int = 512,
+        eval_horizon: int = 320,
         eval_seed: int = 42,
         context_length: int = 64,
     ) -> None:

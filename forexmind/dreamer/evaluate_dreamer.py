@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument("--split", default="test")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--horizon", type=int, default=512)
+    parser.add_argument("--horizon", type=int, default=320)
     parser.add_argument("--stochastic", action="store_true")
     args = parser.parse_args()
     print(json.dumps(evaluate(args.checkpoint, args.config, processed_dir=args.processed_dir, split=args.split, episodes=args.episodes, seed=args.seed, horizon=args.horizon, stochastic=args.stochastic), indent=2))

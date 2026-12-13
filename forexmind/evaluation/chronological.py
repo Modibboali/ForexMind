@@ -70,10 +70,10 @@ def chronological_periods_per_year(trajectory: Trajectory) -> float:
 def continuous_evaluation_config(env_config: EnvironmentConfig) -> EnvironmentConfig:
     """Return an evaluation-only config for one persistent account path.
 
-    Training deliberately uses one-trade terminal rewards.  Chronological
-    evaluation instead keeps the account alive after a voluntary close so the
-    policy can complete multiple trades over the same market path.  The
-    horizon still ends the path and forces liquidation when necessary.
+    Chronological evaluation explicitly keeps the account alive after a
+    voluntary close so the policy can complete multiple trades over the same
+    market path.  The horizon still ends the path and forces liquidation when
+    necessary.
     """
     return replace(
         env_config,

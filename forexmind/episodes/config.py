@@ -47,7 +47,7 @@ class EpisodeConfig:
     """Episode-level configuration (serializable)."""
 
     split: str = "train"
-    horizon: int = 512  # number of decision steps per episode
+    horizon: int = 320  # number of decision steps per episode
     context_length: int = 64
     seed: int = 42
     instrument_sampling: str = "uniform"  # Phase 2: "uniform" only

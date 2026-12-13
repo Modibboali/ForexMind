@@ -67,9 +67,12 @@ class TrainingConfig:
 class TrainingEnvConfig:
     split: str = "train"
     context_length: int = 64
-    horizon: int = 512
-    max_episode_steps: int = 720
+    horizon: int = 320
+    max_episode_steps: int = 320
     initial_balance: str = "10000"
+    initial_balance_min: str | None = "5"
+    initial_balance_max: str | None = "1000"
+    initial_balance_sampling: str = "log_uniform"
     leverage: float = 50.0
     spread: float = 0.0002
     commission: float = 0.0
@@ -85,7 +88,9 @@ class TrainingEnvConfig:
     max_reward: float | None = None
     idle_penalty: float = 0.001
     timeout_penalty: float = 0.002
-    episodic_trade_reward_enabled: bool = True
+    # False is continuous multi-trade behavior; True opts into legacy
+    # terminate-on-close episodes.
+    episodic_trade_reward_enabled: bool = False
 
 
 @dataclass
@@ -112,7 +117,7 @@ class LoggingConfig:
 class EvalConfig:
     validation_episodes: int = 100
     test_episodes: int = 100
-    eval_horizon: int = 512
+    eval_horizon: int = 320
     eval_seed: int = 42
 
 

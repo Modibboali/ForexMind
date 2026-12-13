@@ -70,6 +70,9 @@ def build_env_config(env_cfg: TrainingEnvConfig) -> EnvironmentConfig:
         max_episode_steps=env_cfg.max_episode_steps,
         account_currency=env_cfg.account_currency,
         instrument_spreads=dict(env_cfg.instrument_spreads),
+        initial_balance_min=env_cfg.initial_balance_min,
+        initial_balance_max=env_cfg.initial_balance_max,
+        initial_balance_sampling=env_cfg.initial_balance_sampling,
     )
 
 
