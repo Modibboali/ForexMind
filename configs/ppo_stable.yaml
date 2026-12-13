@@ -57,7 +57,7 @@ environment:
   context_length: 64
   horizon: 320
   max_episode_steps: 320
-  episodic_trade_reward_enabled: true
+  episodic_trade_reward_enabled: false
   initial_balance: "10000"
   leverage: 50.0
   spread: 0.0002
