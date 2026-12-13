@@ -33,9 +33,14 @@ from forexmind.observation.encoder import ObservationEncoder
 from forexmind.observation.window import MarketWindowBuilder, WindowConfig
 
 
-def _to_float(value: object) -> float:
-    """Coerce a JSON-like ``info`` value (Decimal/float) to float."""
-    return float(value)  # type: ignore[arg-type]
+def _to_float(value: object, default: float = 0.0) -> float:
+    """Coerce an ``info`` value to float, falling back when it is missing."""
+    if value is None:
+        return float(default)
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return float(default)
 
 
 @dataclass(frozen=True)
