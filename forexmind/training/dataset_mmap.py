@@ -59,6 +59,28 @@ def store_available(processed_dir: str | Path) -> bool:
     return True
 
 
+def store_supports_instruments(
+    processed_dir: str | Path,
+    instruments: tuple[str, ...],
+) -> bool:
+    """Return whether the shared store contains every requested instrument.
+
+    A store can be structurally valid while still being an older build that
+    contains only a subset of the current dataset.  Checking the requested
+    instruments here prevents ``auto`` backend selection from choosing mmap
+    and failing later with a manifest ``KeyError``.
+    """
+    if not store_available(processed_dir):
+        return False
+    root = shared_store_dir(processed_dir)
+    try:
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        available = {str(key).upper() for key in manifest.get("instruments", {})}
+    except Exception:
+        return False
+    return all(str(instrument).upper() in available for instrument in instruments)
+
+
 def build_shared_store(
     processed_dir: str | Path,
     instruments: tuple[str, ...] = DEFAULT_INSTRUMENT_ORDER,
@@ -136,8 +158,13 @@ def resolve_dataset(
     """
     from forexmind.training.data import make_training_dataset
 
+    requested_instruments = tuple(instruments) or DEFAULT_INSTRUMENT_ORDER
     if backend == "auto":
-        backend = "mmap" if store_available(processed_dir) else "parquet"
+        backend = (
+            "mmap"
+            if store_supports_instruments(processed_dir, requested_instruments)
+            else "parquet"
+        )
     if backend == "mmap":
         store = shared_store_dir(processed_dir)
         if not store_available(processed_dir):
@@ -145,6 +172,25 @@ def resolve_dataset(
                 f"shared dataset store not found at {store}. Build it first with:\n"
                 f"  python -m tools.build_shared_dataset --processed-dir "
                 f"{Path(processed_dir)}"
+            )
+        missing = [
+            instrument
+            for instrument in requested_instruments
+            if str(instrument).upper()
+            not in {
+                str(key).upper()
+                for key in json.loads(
+                    (store / "manifest.json").read_text(encoding="utf-8")
+                ).get("instruments", {})
+            }
+        ]
+        if missing:
+            missing_text = ", ".join(str(instrument).upper() for instrument in missing)
+            raise FileNotFoundError(
+                f"shared dataset store {store} is missing requested instrument(s): "
+                f"{missing_text}. Rebuild it with:\n"
+                f"  python -m tools.build_shared_dataset --processed-dir "
+                f"{Path(processed_dir)} --instruments {' '.join(requested_instruments)}"
             )
         return make_mmap_dataset(store, split_config, instruments), "mmap"
     if backend == "parquet":
