@@ -68,12 +68,14 @@ environment:
     EURUSD: 0.0002
     GBPUSD: 0.0002
     USDJPY: 0.02
+    GBPJPY: 0.02
     USDCHF: 0.0002
     AUDUSD: 0.0002
     USDCAD: 0.0002
   instruments: [    
     EURUSD,
     GBPUSD,
+    GBPJPY,
     USDJPY,
     USDCHF,
     AUDUSD,
