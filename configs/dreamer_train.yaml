@@ -1,0 +1,111 @@
+# ForexMind DreamerV3 training configuration.
+#
+# Start with:
+#   python -m forexmind.dreamer.train_dreamer \
+#     --config configs/dreamer_train.yaml \
+#     --run-dir runs/dreamer_train
+#
+# This is continuous multi-trade behavior: closing a position produces a
+# reward but does not terminate the episode.  Set
+# environment.episodic_trade_reward_enabled to true only for the legacy
+# single-trade episode behavior.
+
+algorithm:
+  name: dreamer
+
+training:
+  total_env_steps: 1000000
+
+environment:
+  split: train
+  context_length: 64
+  horizon: 320
+  max_episode_steps: 320
+  initial_balance: "10000"
+  # Keep the balance fixed for this baseline run.  To train across account
+  # sizes, set both values to (for example) "5" and "1000" and keep the
+  # sampling mode log_uniform.
+  initial_balance_min: null
+  initial_balance_max: null
+  initial_balance_sampling: fixed
+  leverage: 50.0
+  spread: 0.0002
+  commission: 0.0
+  sizing_mode: equity_fraction
+  account_currency: USD
+  instrument_spreads:
+    EURUSD: 0.0002
+    GBPUSD: 0.0002
+    USDJPY: 0.02
+    USDCHF: 0.0002
+    AUDUSD: 0.0002
+    USDCAD: 0.0002
+    NZDUSD: 0.0002
+  instruments:
+    - EURUSD
+    - GBPUSD
+    - USDJPY
+    - USDCHF
+    - AUDUSD
+    - USDCAD
+    - NZDUSD
+  episodic_trade_reward_enabled: false
+  min_reward: -50.0
+  max_reward: null
+  idle_penalty: 0.001
+  timeout_penalty: 0.002
+
+compute:
+  # DreamerTrainer uses dreamer.device below.  Keep this metadata aligned
+  # with it; change both to cuda when running on a CUDA-enabled machine.
+  learner_device: cpu
+  torch_threads: 2
+  dataset_backend: auto
+  seed: 42
+
+logging:
+  checkpoint_every_env_steps: 100000
+  run_dir: runs/dreamer_train
+
+dreamer:
+  # These dimensions match the structured ForexMind observation encoder.
+  context_length: 64
+  market_features: 5
+  account_features: 10
+  time_features: 14
+  instrument_features: 7
+  action_dim: 10
+
+  # Full training dimensions; the smoke config deliberately uses smaller
+  # values for fast CI/integration checks.
+  market_hidden_dim: 64
+  account_hidden_dim: 32
+  time_hidden_dim: 32
+  instrument_embedding_dim: 16
+  feature_dim: 256
+  rssm_hidden_dim: 256
+  stochastic_groups: 8
+  stochastic_classes: 16
+  model_hidden_dim: 256
+  reward_bins: 51
+
+  imagination_horizon: 15
+  batch_size: 16
+  sequence_length: 32
+  replay_capacity: 10000
+  learning_rate: 0.0003
+  actor_learning_rate: 0.00008
+  critic_learning_rate: 0.00008
+  discount: 0.99
+  lambda_: 0.95
+  unimix: 0.01
+  kl_balance: 0.8
+  free_nats: 1.0
+  entropy_scale: 0.0003
+  grad_clip: 100.0
+  target_tau: 0.02
+  device: cpu
+  seed: 42
+
+run_id: dreamer_train
+dataset_version: processed-parquet-2026
