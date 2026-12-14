@@ -71,18 +71,22 @@ class PolicyAgent:
         *,
         name: str | None = None,
         device: str | torch.device = "cpu",
+        deterministic: bool = True,
     ) -> None:
         self.policy = policy
         self.algorithm = algorithm
         self.name = name or algorithm
         self._device = device
+        self.deterministic = deterministic
         self.policy.eval()
         self.action_mask: np.ndarray | None = None
         self.last_action_index: int | None = None
+        self.last_diagnostics: dict[str, object] = {}
 
     def reset(self, seed: int | None = None) -> None:
         self.action_mask = None
         self.last_action_index = None
+        self.last_diagnostics = {}
 
     def set_action_mask(self, mask: np.ndarray) -> None:
         self.action_mask = mask.copy()
@@ -92,10 +96,30 @@ class PolicyAgent:
             self.policy,
             observation.encoded,
             self.algorithm,
-            deterministic=True,
+            deterministic=self.deterministic,
             device=self._device,
             action_mask=self.action_mask,
         )
+        with torch.no_grad():
+            obs_t = torch.as_tensor(
+                np.asarray(observation.encoded, dtype=np.float32),
+                device=self._device,
+            ).unsqueeze(0)
+            if self.algorithm == "ppo" and self.action_mask is not None:
+                mask_t = torch.as_tensor(self.action_mask, dtype=torch.bool, device=self._device).unsqueeze(0)
+                dist = cast(nn.Module, self.policy).dist(obs_t, mask_t)  # type: ignore[attr-defined]
+                self.last_diagnostics = {
+                    "action_probabilities": dist.probs[0].detach().cpu().tolist(),
+                    "entropy": float(dist.entropy()[0].detach().cpu()),
+                }
+            elif self.algorithm == "sac":
+                actor = cast(nn.Module, self.policy)
+                mean, log_std = actor(obs_t)  # type: ignore[misc]
+                self.last_diagnostics = {
+                    "mean_action": float(torch.tanh(mean[0, 0]).detach().cpu()),
+                    "log_std": float(log_std[0, 0].detach().cpu()),
+                    "entropy": float(actor.entropy(obs_t)[0].detach().cpu()),  # type: ignore[attr-defined]
+                }
         from forexmind.environment.actions import resolve_action
 
         self.last_action_index = int(action) if self.algorithm == "ppo" else None

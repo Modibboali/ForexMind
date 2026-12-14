@@ -1,5 +1,14 @@
 """ForexMind evaluation layer: runner, metrics, aggregation, report."""
 
+from forexmind.evaluation.event_protocol import (
+    PROTOCOL_NAME,
+    PROTOCOL_VERSION,
+    JsonlEventReader,
+    JsonlEventWriter,
+    make_event,
+)
+from forexmind.evaluation.mt5_bridge import MT5FileBridge, PlaybackController
+
 from forexmind.evaluation.aggregation import (
     aggregate_across_instruments,
     mean_log_return_series,
@@ -42,6 +51,12 @@ __all__ = [
     "AgentEvaluation",
     "EvaluationConfig",
     "EvaluationRunner",
+    "JsonlEventReader",
+    "JsonlEventWriter",
+    "MT5FileBridge",
+    "PROTOCOL_NAME",
+    "PROTOCOL_VERSION",
+    "PlaybackController",
     "TradeStats",
     "aggregate_across_instruments",
     "annualized_return",
@@ -68,4 +83,5 @@ __all__ = [
     "total_return",
     "trade_statistics",
     "write_report",
+    "make_event",
 ]

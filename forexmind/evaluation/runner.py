@@ -17,7 +17,7 @@ import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, Callable, cast
 
 import numpy as np
 
@@ -29,6 +29,7 @@ from forexmind.environment import ForexEnvironment
 from forexmind.episodes.sampler import EpisodeSpec
 from forexmind.episodes.trajectory import Trajectory
 from forexmind.evaluation.metrics import compute_metrics
+from forexmind.evaluation.event_protocol import make_event
 from forexmind.observation.encoder import ObservationEncoder
 from forexmind.observation.window import MarketWindowBuilder, WindowConfig
 
@@ -133,10 +134,36 @@ class EvaluationRunner:
 
     # -- episode execution ----------------------------------------------------
 
-    def run_episode(self, agent: TradingAgent, spec: EpisodeSpec) -> Trajectory:
+    def run_episode(
+        self,
+        agent: TradingAgent,
+        spec: EpisodeSpec,
+        *,
+        event_sink: Callable[[dict[str, Any]], None] | None = None,
+        playback: Any | None = None,
+        run_id: str = "simulation",
+    ) -> Trajectory:
         env = self.make_env(spec.instrument)
         builder = self.window_builder(spec.instrument, spec.split)
         agent.reset(spec.seed)
+
+        sequence = 0
+
+        def emit(event_type: str, timestamp: object, payload: dict[str, Any]) -> None:
+            nonlocal sequence
+            if event_sink is None:
+                return
+            event_sink(
+                make_event(
+                    event_type,
+                    sequence=sequence,
+                    run_id=run_id,
+                    instrument=spec.instrument,
+                    timestamp=timestamp,
+                    payload=payload,
+                )
+            )
+            sequence += 1
 
         obs, info = env.reset(
             seed=spec.seed,
@@ -161,12 +188,63 @@ class EvaluationRunner:
         action_diagnostics: list[dict] = []
         prev_units = _to_float(info["position_units"])
 
+        emit(
+            "episode_start",
+            obs.timestamp,
+            {
+                "split": spec.split,
+                "start_index": spec.start_index,
+                "horizon": spec.horizon,
+                "initial_balance": initial_balance,
+                "initial_equity": initial_equity,
+                "account_currency": info.get("account_currency", "USD"),
+            },
+        )
+
         for step in range(spec.horizon):
+            if playback is not None:
+                playback.before_step()
             window = builder.build(env.current_obs_index)
             encoded = self.encoder.encode(obs, window)
+            market_bar = obs.market_window[-1]
+            emit(
+                "market",
+                market_bar.timestamp,
+                {
+                    "step": step,
+                    "open": market_bar.open,
+                    "high": market_bar.high,
+                    "low": market_bar.low,
+                    "close": market_bar.close,
+                    "volume": None,
+                },
+            )
             if hasattr(agent, "set_action_mask"):
                 agent.set_action_mask(env.action_masks())
             action = agent.act(encoded)
+            action_index = getattr(agent, "last_action_index", None)
+            action_name = None
+            if action_index is not None:
+                from forexmind.environment.actions import ACTION_NAMES
+
+                action_name = ACTION_NAMES[int(action_index)]
+            emit(
+                "decision",
+                obs.timestamp,
+                {
+                    "step": step,
+                    "action_index": action_index,
+                    "action_name": action_name,
+                    "target_exposure": (
+                        action.target_exposure
+                        if hasattr(action, "target_exposure")
+                        else action
+                    ),
+                    "position_units_before": prev_units,
+                    "account_equity_before": _to_float(info.get("equity")),
+                    "diagnostics": getattr(agent, "last_diagnostics", {}),
+                },
+            )
             obs, reward, terminated, truncated, info = env.step(action)
             if self.capture_account_state:
                 account = obs.account
@@ -199,6 +277,26 @@ class EvaluationRunner:
             )
             log_returns.append(math.log(new_equity / equity[-2]) if equity[-2] > 0 else 0.0)
             positions.append(_to_float(info["position_units"]))
+
+            emit(
+                "account",
+                obs.timestamp,
+                {
+                    "step": step,
+                    "balance": info.get("balance"),
+                    "equity": info.get("equity"),
+                    "realized_pnl": info.get("realized_pnl"),
+                    "unrealized_pnl": info.get("unrealized_pnl"),
+                    "free_margin": info.get("free_margin"),
+                    "margin_used": info.get("margin_used"),
+                    "drawdown": info.get("drawdown"),
+                    "position": info.get("position"),
+                    "position_units": info.get("position_units"),
+                    "reward": reward,
+                    "terminated": terminated,
+                    "truncated": truncated,
+                },
+            )
 
             if _to_float(info.get("units_delta", 0.0)) != 0.0:
                 # Account-currency notional of this execution (Phase 3.1).
@@ -235,6 +333,36 @@ class EvaluationRunner:
                         "equity_after_trade": new_equity,
                         "step": step,
                     }
+                )
+                old_position = prev_units
+                new_position = _to_float(info["position_units"])
+                if bool(info.get("liquidation")):
+                    trade_type = "forced_liquidation"
+                elif old_position == 0.0:
+                    trade_type = "trade_opened"
+                elif new_position == 0.0:
+                    trade_type = "trade_closed"
+                else:
+                    trade_type = "trade_adjusted"
+                emit(
+                    "trade",
+                    obs.timestamp,
+                    {
+                        "step": step,
+                        "trade_type": trade_type,
+                        "entry_price": info.get("execution_price") if old_position == 0.0 else None,
+                        "exit_price": info.get("execution_price") if new_position == 0.0 else None,
+                        "execution_price": info.get("execution_price"),
+                        "direction": info.get("trade_direction"),
+                        "units_delta": info.get("units_delta"),
+                        "position_units": info.get("position_units"),
+                        "realized_pnl": info.get("trade_realized_pnl", 0.0),
+                        "raw_pnl": info.get("raw_pnl", 0.0),
+                        "transaction_costs": info.get("trade_cost", 0.0),
+                        "conversion_rate": info.get("trade_conversion_rate", 1.0),
+                        "account_currency": info.get("account_currency", "USD"),
+                        "quote_currency": info.get("quote_currency", "USD"),
+                    },
                 )
             prev_units = _to_float(info["position_units"])
             if terminated or truncated:
@@ -278,6 +406,18 @@ class EvaluationRunner:
             trade_log=traj.trade_log,
             initial_balance=initial_balance,
             periods_per_year=periods,
+        )
+        emit(
+            "episode_end",
+            obs.timestamp if len(timestamps) else initial_timestamp,
+            {
+                "steps": len(rewards),
+                "terminated": terminated,
+                "truncated": truncated,
+                "metrics": traj.metrics,
+                "final_equity": equity[-1],
+                "completed_trades": info.get("completed_trades", 0),
+            },
         )
         return traj
 
