@@ -40,7 +40,6 @@ environment:
     USDCHF: 0.0002
     AUDUSD: 0.0002
     USDCAD: 0.0002
-    NZDUSD: 0.0002
   instruments:
     - EURUSD
     - GBPUSD
@@ -48,7 +47,6 @@ environment:
     - USDCHF
     - AUDUSD
     - USDCAD
-    - NZDUSD
   episodic_trade_reward_enabled: false
   min_reward: -50.0
   max_reward: null
