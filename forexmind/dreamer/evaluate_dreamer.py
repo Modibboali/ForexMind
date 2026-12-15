@@ -12,6 +12,7 @@ from forexmind.dreamer.train_dreamer import load_configs
 from forexmind.episodes.config import EpisodeConfig
 from forexmind.episodes.sampler import EpisodeSampler
 from forexmind.evaluation.runner import EvaluationRunner
+from forexmind.evaluation.sampled import sampled_report
 from forexmind.observation.encoder import EncoderConfig, ObservationEncoder
 from forexmind.observation.window import WindowConfig
 from forexmind.training.data import DEFAULT_PROCESSED_DIR
@@ -31,10 +32,32 @@ def evaluate(checkpoint: str | Path, config_path: str | Path | None, *, processe
     agent = DreamerAgent(trainer.world_model, trainer.actor, deterministic=not stochastic)
     episode_config = EpisodeConfig(split=split, horizon=horizon, context_length=experiment.environment.context_length, seed=seed)
     specs = EpisodeSampler(dataset, episode_config).sample(episodes, seed=seed)
-    runner = EvaluationRunner(dataset, env_config, encoder, WindowConfig(context_length=episode_config.context_length))
+    runner = EvaluationRunner(
+        dataset,
+        env_config,
+        encoder,
+        WindowConfig(context_length=episode_config.context_length),
+        capture_account_state=True,
+    )
     result = runner.run_agent(agent, specs)
-    returns = [float(trajectory.metrics.get("total_return", 0.0)) for values in result.trajectories_by_instrument.values() for trajectory in values]
-    return {"algorithm": "dreamer", "checkpoint": str(checkpoint), "split": split, "episodes": len(returns), "mean_return": sum(returns) / len(returns) if returns else 0.0, "dataset_backend": backend, "deterministic": not stochastic, "steps_per_second": result.steps_per_second}
+    trajectories = [
+        trajectory
+        for values in result.trajectories_by_instrument.values()
+        for trajectory in values
+    ]
+    metrics = sampled_report(trajectories, runner.periods_per_year(split))
+    return {
+        "algorithm": "dreamer",
+        "checkpoint": str(checkpoint),
+        "split": split,
+        "episodes": len(trajectories),
+        "mean_return": metrics["mean_episode_return"],
+        "dataset_backend": backend,
+        "deterministic": not stochastic,
+        "steps_per_second": result.steps_per_second,
+        "evaluation_wall_seconds": result.wall_seconds,
+        "metrics": metrics,
+    }
 
 
 def main() -> None:
@@ -48,7 +71,35 @@ def main() -> None:
     parser.add_argument("--horizon", type=int, default=320)
     parser.add_argument("--stochastic", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(evaluate(args.checkpoint, args.config, processed_dir=args.processed_dir, split=args.split, episodes=args.episodes, seed=args.seed, horizon=args.horizon, stochastic=args.stochastic), indent=2))
+    result = evaluate(
+        args.checkpoint,
+        args.config,
+        processed_dir=args.processed_dir,
+        split=args.split,
+        episodes=args.episodes,
+        seed=args.seed,
+        horizon=args.horizon,
+        stochastic=args.stochastic,
+    )
+    metrics = result["metrics"]
+    print("=" * 60)
+    print("DREAMER EVALUATION")
+    print("=" * 60)
+    for key in (
+        "mean_episode_return",
+        "median_episode_return",
+        "mean_episode_log_return",
+        "profitable_episode_fraction",
+        "win_rate",
+        "mean_executions_per_episode",
+        "best_episode_return",
+        "worst_episode_return",
+    ):
+        if key in metrics:
+            print(f"  {key:<32} {metrics[key]}")
+    print(f"  {'steps_per_second':<32} {result['steps_per_second']}")
+    print("=" * 60)
+    print(json.dumps(result, indent=2, default=str))
 
 
 if __name__ == "__main__":

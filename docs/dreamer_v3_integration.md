@@ -48,3 +48,23 @@ python -m forexmind.dreamer.evaluate_dreamer --checkpoint runs/dreamer_run/check
 The smoke configuration is intentionally small and CPU-compatible. Real runs
 should increase `dreamer.batch_size`, `sequence_length`, RSSM dimensions, and
 the environment-step budget deliberately.
+
+## Training observability and CPU collection
+
+The full training configuration uses `compute.collect_backend: process` and
+`compute.num_workers: auto`. Dreamer reserves one CPU core for the learner and
+starts one single-threaded episode collector per remaining core. The workers
+receive a fresh policy snapshot after each learner round, so recurrent state is
+never shared across episodes.
+
+```text
+python -m forexmind.dreamer.train_dreamer \
+  --config configs/dreamer_train.yaml \
+  --run-dir runs/dreamer_train
+```
+
+Training prints world-model, reward, continuation, KL, actor, critic, return,
+and collection-throughput metrics. It also writes `learning_curve.csv`,
+`training_log.jsonl`, `validation_history.json`, and `training_summary.json`.
+Validation metrics include mean/median episode return, log return, profitable
+episode fraction, win rate, executions, drawdown, and steps per second.

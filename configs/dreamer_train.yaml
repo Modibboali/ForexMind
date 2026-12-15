@@ -54,16 +54,29 @@ environment:
   timeout_penalty: 0.002
 
 compute:
+  # Process collection uses one CPU thread per worker.  auto reserves one
+  # core for the learner and uses the remaining cores for environments.
+  num_workers: auto
+  collect_backend: process
   # DreamerTrainer uses dreamer.device below.  Keep this metadata aligned
   # with it; change both to cuda when running on a CUDA-enabled machine.
   learner_device: cpu
   torch_threads: 2
+  torch_interop_threads: 1
   dataset_backend: auto
   seed: 42
 
 logging:
+  log_every_env_steps: 100000
+  evaluate_every_env_steps: 100000
   checkpoint_every_env_steps: 100000
   run_dir: runs/dreamer_train
+
+evaluation:
+  validation_episodes: 20
+  test_episodes: 20
+  eval_horizon: 320
+  eval_seed: 42
 
 dreamer:
   # These dimensions match the structured ForexMind observation encoder.

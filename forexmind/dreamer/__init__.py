@@ -17,7 +17,7 @@ from forexmind.dreamer.actor import DreamerActor
 from forexmind.dreamer.critic import DreamerCritic
 from forexmind.dreamer.trainer import DreamerTrainer
 from forexmind.dreamer.policy import DreamerAgent
-from forexmind.dreamer.collector import ForexMindDreamerCollector
+from forexmind.dreamer.collector import ForexMindDreamerCollector, ParallelDreamerCollector
 
 __all__ = [
     "CategoricalRSSM",
@@ -31,6 +31,7 @@ __all__ = [
     "DreamerWorldModel",
     "EpisodeReplayBuffer",
     "ForexMindDreamerCollector",
+    "ParallelDreamerCollector",
     "ForexObservationDecoder",
     "ForexObservationEncoder",
     "ObservationParts",
